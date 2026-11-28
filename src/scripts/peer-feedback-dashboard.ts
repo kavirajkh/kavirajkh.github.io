@@ -354,10 +354,16 @@ function renderStats(aggregate: FeedbackAggregate) {
 
   const recommendationEl = byId<HTMLElement>('stat-top-recommendation');
   if (recommendationEl) {
-    const top = aggregate.recommendationCounts[0];
-    recommendationEl.textContent = top
-      ? `${top.label} (${top.count}/${aggregate.totalResponses})`
-      : '—';
+    // Show every answer with its count (most common first), e.g. "Hire (9), Strong Hire (7)".
+    const split = aggregate.recommendationCounts.map((tally) => `${tally.label} (${tally.count})`);
+    recommendationEl.textContent = split.length > 0 ? split.join(', ') : '—';
+  }
+
+  const hireEl = byId<HTMLElement>('stat-hire-total');
+  if (hireEl) {
+    const total = aggregate.totalResponses;
+    const percent = total > 0 ? Math.round((aggregate.hireCount / total) * 100) : 0;
+    hireEl.textContent = total > 0 ? `${aggregate.hireCount}/${total} (${percent}%)` : '—';
   }
 }
 

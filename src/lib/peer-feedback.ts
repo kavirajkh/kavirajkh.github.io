@@ -22,6 +22,8 @@ export interface FeedbackAggregate {
   overallRatingCount: number;
   interviewTypeCounts: Tally[];
   recommendationCounts: Tally[];
+  /** Responses recommending "Hire" or "Strong Hire" (not "No Hire" / "Strong No Hire"). */
+  hireCount: number;
   confidenceCounts: Tally[];
   readinessCounts: Tally[];
   improvementAreaCounts: Tally[];
@@ -161,6 +163,15 @@ const SKILL_DIMENSIONS: SkillDimension[] = [
   { key: 'teamwork', label: 'Teamwork', match: (h) => h === 'Teamwork / Collaboration' },
 ];
 
+const HIRE_PATTERN = /^(strong\s+)?hire$/i;
+
+/** Sums the tallies whose label is exactly "Hire" or "Strong Hire", so "No Hire" never counts. */
+export function countHireRecommendations(tallies: Tally[]): number {
+  return tallies
+    .filter((tally) => HIRE_PATTERN.test(tally.label.trim()))
+    .reduce((sum, tally) => sum + tally.count, 0);
+}
+
 function findHeader(headers: string[], predicate: (h: string) => boolean): string | undefined {
   return headers.find(predicate);
 }
@@ -261,13 +272,16 @@ export function aggregateFeedback(rows: Record<string, string>[]): FeedbackAggre
     (h) => h === 'Additional Observations (Optional)',
   );
 
+  const recommendationCounts = tallyValues(rows, recommendationHeader);
+
   return {
     totalResponses: rows.length,
     skillAverages,
     overallRatingAverage,
     overallRatingCount: overallScores.length,
     interviewTypeCounts: tallyValues(rows, interviewTypeHeader),
-    recommendationCounts: tallyValues(rows, recommendationHeader),
+    recommendationCounts,
+    hireCount: countHireRecommendations(recommendationCounts),
     confidenceCounts: tallyValues(rows, confidenceHeader),
     readinessCounts: tallyValues(rows, readinessHeader),
     improvementAreaCounts: tallyValues(rows, improvementAreaHeader, true),

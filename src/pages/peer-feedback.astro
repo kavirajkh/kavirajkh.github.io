@@ -28,7 +28,7 @@ const description =
         </div>
 
         <div id="feedback-content" class="is-hidden">
-          <dl class="grid grid--3 stat-row">
+          <dl class="grid grid--4 stat-row">
             <div class="card stat-tile">
               <dt>Total responses</dt>
               <dd id="stat-total-responses">—</dd>
@@ -38,8 +38,12 @@ const description =
               <dd id="stat-overall-rating">—</dd>
             </div>
             <div class="card stat-tile">
-              <dt>Most common recommendation</dt>
-              <dd id="stat-top-recommendation">—</dd>
+              <dt>Recommendations</dt>
+              <dd id="stat-top-recommendation" class="stat-tile__split">—</dd>
+            </div>
+            <div class="card stat-tile">
+              <dt>Hire or Strong Hire</dt>
+              <dd id="stat-hire-total">—</dd>
             </div>
           </dl>
 
@@ -165,6 +169,12 @@ const description =
     font-weight: 700;
     margin: 0;
     color: var(--color-accent);
+  }
+
+  /* The split ("Hire (9), Strong Hire (7)") is longer than a single number, so it is set smaller. */
+  .stat-tile dd.stat-tile__split {
+    font-size: var(--fs-lg);
+    line-height: 1.3;
   }
 
   :global(.chart-card),
