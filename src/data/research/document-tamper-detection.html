@@ -56,7 +56,7 @@
     <tr><td><code>&lt;name&gt;_heatmap.png</code></td><td>8-bit image, same size as the input, 255 = most likely tampered</td></tr>
   </table>
   <p>A scorer (<code>evaluate.py</code>) reads the predictions and the ground truth and reports AUC, false-positive rate, detection recall, inconclusive rate, macro-F1 and pixel-level F1 and IoU. An <code>inconclusive</code> answer counts as wrong for macro-F1, so the model is not rewarded for hiding.</p>
-  <div class="callout note"><span class="i">i</span><div>Because the cost of falsely accusing an authentic document is higher than missing one forgery, the design treats <code>inconclusive</code> as a first-class answer and sets the thresholds from an explicit error budget (Step 5).</div></div>
+  <div class="callout note"><span class="i">i</span><div>The design treats <code>inconclusive</code> as a first-class answer, and the thresholds come from an explicit error budget (Step 5).</div></div>
 </section>
 
 <!-- ============ 2 ============ -->
@@ -106,8 +106,8 @@
 
   <h3>The two forgeries</h3>
   <div class="grid2">
-    <div class="card"><h4>inpaint_and_rewrite</h4><p>Erase a field with OpenCV inpainting (Telea or Navier-Stokes), then draw a changed value (1 to 3 digits altered). 60% of the time the document's own font is used, otherwise another family. Typical trace: the inpainted area has less grain than the paper around it.</p></div>
-    <div class="card"><h4>crop_and_replace</h4><p>Paste the same field type from another rendered document captured at a JPEG quality 10 to 25 points away. Typical trace: the patch carries a different grain and compression history from its surroundings.</p></div>
+    <div class="card"><h4>inpaint_and_rewrite</h4><p>Erase a field with OpenCV inpainting (Telea or Navier-Stokes), then draw a changed value (1 to 3 digits altered). 60% of the time the document's own font is used, otherwise another family.</p></div>
+    <div class="card"><h4>crop_and_replace</h4><p>Paste the same field type from another rendered document captured at a JPEG quality 10 to 25 points away. The patch carries a different grain and compression history from the page.</p></div>
   </div>
 
   <div class="callout tip"><span class="i">i</span><div>Generation is deterministic for a given <code>--seed</code>, and templates are split by purpose: 0 to 5 for training, checkpoint choice and calibration; 6 and 7 held out and never used for any decision; 8 to 11 an unseen-font and layout stress set, with phone-photo and print-and-scan capture.</div></div>
@@ -120,7 +120,7 @@
 <section class="step" id="model" data-toc="The model">
   <span class="badge"><span class="num">3</span> Step 3</span>
   <h2>TamperNet: three views of the same page</h2>
-  <p>Edits leave traces that a plain colour view hides. TamperNet therefore looks at the page three ways and fuses them. It has 0.70 M parameters, small enough to train on a CPU.</p>
+  <p>TamperNet looks at the page three ways and fuses them. It has 0.70 M parameters and was trained on a CPU.</p>
 
   <figure>
     <svg viewBox="0 0 900 300" role="img" aria-label="TamperNet architecture: the input image goes to three branches, an RGB encoder, a noise encoder over fixed SRM high-pass filters and an 8x8 block-DCT branch. They are fused with cross-gating at one eighth resolution, then a head outputs a three-class map of background, inpaint and crop, from which the heat map is derived.">
@@ -168,7 +168,7 @@
   </figure>
 
   <ul class="checklist">
-    <li><strong>RGB branch</strong> sees fonts and layout. Useful when a different font was drawn, easy to over-trust.</li>
+    <li><strong>RGB branch</strong> sees fonts and layout.</li>
     <li><strong>Noise branch</strong> filters the page with three fixed high-pass (SRM) kernels, which exposes grain removed by inpainting or foreign grain pasted in.</li>
     <li><strong>DCT branch</strong> works on 8x8 block frequencies, which reflect JPEG compression history. Training crops start on multiples of 8 so blocks stay aligned with the JPEG grid.</li>
   </ul>
@@ -182,7 +182,7 @@
   <div class="code"><div class="label">terminal</div><button class="copy">Copy</button><pre><code>python -m tamperdoc.train --train data/train --select data/calib --steps 2400 --eval_every 400</code></pre></div>
 
   <h3>Shortcuts found during development</h3>
-  <p>Each of these produced a model that looked fine on its own training distribution while learning the wrong thing. Finding them was most of the real work.</p>
+  <p>Each of these produced a model that looked fine on its own training distribution while learning the wrong thing.</p>
   <table>
     <tr><th>#</th><th>What the model learned</th><th>Fix</th></tr>
     <tr><td>1</td><td>"Any text is tampered" (every edit is on text)</td><td>Hard negatives centred on untouched text</td></tr>
@@ -269,6 +269,8 @@ python evaluate.py --pred results_val --gt data/val</code></pre></div>
     <tr><td>Pixel-F1 / IoU on tampered pages</td><td>0.278 / 0.201</td><td>0.090 / 0.059</td></tr>
   </table>
 
+  <div class="callout note"><span class="i">i</span><div><strong>Why your numbers may differ.</strong> The generated data is <em>not</em> random from run to run: the same <code>--seed</code>, template list and count rebuild byte-identical documents (checked again while writing this page: two runs with seed 1 gave identical files, and seed 2 gave different ones). Numbers still move between runs for other reasons: CPU training is not bit-for-bit deterministic, so retrained weights differ; a calibration set rebuilt from the documented seed does not match the shipped one exactly, which shifts the thresholds; a different seed, document count or template split gives a different sample; and with about 50 authentic pages per template, small samples are noisy. The tables here use the shipped weights and calibration on the documented seeds. Treat a rerun as close to these figures, not equal to them.</div></div>
+
   <figure>
     <svg viewBox="0 0 900 200" role="img" aria-label="Bar chart of image-level AUC: 0.615 on held-out templates and 0.459 on unseen templates, with a dotted line at 0.5 for chance.">
       <text x="450" y="22" text-anchor="middle" class="sub">Image-level AUC (higher is better, 0.5 is chance)</text>
@@ -298,7 +300,7 @@ python evaluate.py --pred results_val --gt data/val</code></pre></div>
 
   <figure>
     <img src="/research/doc-tamper-detection/auc_by_jpeg.png" alt="Line chart of image-level AUC by final JPEG quality band. The held-out set rises from about 0.59 to about 0.72 as quality increases. The unseen set falls from about 0.54 to about 0.40, below the dotted chance line." loading="lazy" style="width:100%;height:auto;display:block;border-radius:8px;background:#fff" />
-    <figcaption>Figure 6. AUC by final JPEG quality band for both sets (chart generated by the repository's figure script). On unseen templates, higher-quality pages are scored worse than chance.</figcaption>
+    <figcaption>Figure 6. AUC by final JPEG quality band for both sets (chart generated by the repository's figure script; its legend calls the unseen set "Private set"). On unseen templates, higher-quality pages are scored worse than chance.</figcaption>
   </figure>
 </section>
 
@@ -333,7 +335,7 @@ python evaluate.py --pred results_val --gt data/val</code></pre></div>
   <span class="badge"><span class="num">9</span> Limits</span>
   <h2>What this does not prove</h2>
   <ul class="checklist">
-    <li><strong>Synthetic data only.</strong> No real tampered documents were used. Good scores here would not have shown that it works on real forgeries, and the poor scores say nothing about real documents either.</li>
+    <li><strong>Synthetic data only.</strong> No real tampered documents were used. Results on synthetic data may not carry over to real forgeries.</li>
     <li><strong>Small model, short training.</strong> 0.7 M parameters for about 50 minutes on a CPU, and the loss was still falling.</li>
     <li><strong>Which checkpoint was kept is not recorded.</strong> The training log stores only the loss.</li>
     <li><strong>Calibration depends on its data.</strong> See the warning in Step 5.</li>
@@ -354,7 +356,7 @@ python evaluate.py --pred results_val --gt data/val</code></pre></div>
     <li>Obtain even 50 real tampered documents for testing only.</li>
     <li>Recalibrate on several held-out layouts so the false-positive target holds on new data.</li>
   </ol>
-  <div class="callout tip"><span class="i">i</span><div><strong>Takeaway.</strong> The most transferable lessons were not about the network: build the data so shortcuts cannot work (hard negatives, same field types, same fonts), report results on layouts the model has never seen, and let the system answer <code>inconclusive</code>.</div></div>
+  <div class="callout tip"><span class="i">i</span><div><strong>Lessons from this project.</strong> Build the data so shortcuts cannot work (hard negatives, same field types, same fonts), report results on layouts the model has never seen, and let the system answer <code>inconclusive</code>.</div></div>
 </section>
 
 <!-- ============ 11 ============ -->
@@ -363,5 +365,5 @@ python evaluate.py --pred results_val --gt data/val</code></pre></div>
   <h2>Code, licences and independence</h2>
   <p>Code, weights, the full report and a step-by-step validation guide are in <a href="https://github.com/kavirajkh/doc-tamper-detection" target="_blank" rel="noopener noreferrer">github.com/kavirajkh/doc-tamper-detection</a>.</p>
   <p>No pretrained models and no external datasets. Libraries: numpy (BSD-3), Pillow (HPND), opencv-python-headless (Apache-2.0), scikit-learn (BSD-3), PyTorch (BSD-3). Fonts in the renderer: DejaVu, Liberation (SIL OFL 1.1) and GNU FreeFont (GPLv3 with font exception); licence texts are in the repository.</p>
-  <p class="sub">Third-party product and library names belong to their owners. This write-up is an independent personal project and is not affiliated with or endorsed by any of them.</p>
+  <p style="color:var(--muted);font-size:0.9rem">Third-party product and library names belong to their owners. This write-up is an independent personal project and is not affiliated with or endorsed by any of them.</p>
 </section>
