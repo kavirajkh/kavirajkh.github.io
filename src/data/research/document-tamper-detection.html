@@ -1,0 +1,367 @@
+<!-- ============ 0 ============ -->
+<section class="step" id="question" data-toc="Question and answer">
+  <span class="badge"><span class="num">0</span> Start here</span>
+  <h2>The question, and the short answer</h2>
+  <p>Given a photo or scan of an invoice, can a small model tell whether someone edited it, say which kind of edit it was, and show <strong>where</strong>? The task defines four verdicts: <code>authentic</code>, <code>inpaint_and_rewrite</code> (a field is erased and a new value drawn), <code>crop_and_replace</code> (a field is pasted in from another document) and <code>inconclusive</code>. A heat map marks the suspected edit.</p>
+  <p>This proof of concept builds everything from scratch with open-source libraries: the synthetic invoices, the forgeries, a 0.7 M-parameter network, training, calibration and a command-line predictor. No pretrained weights and no external datasets.</p>
+
+  <div class="callout warn"><span class="i">i</span><div><strong>The honest answer.</strong> The pipeline works end to end (about 0.5 s per page on a CPU), but the detector is weak. Image-level AUC is <strong>0.61</strong> on held-out templates and <strong>0.46</strong> (chance level) on unseen fonts, layouts and phone or print-and-scan capture. Its most reliable behaviour is saying <code>inconclusive</code> instead of accusing: only 4% of authentic held-out pages are called tampered, at the price of calling 81% of all pages inconclusive.</div></div>
+
+  <figure>
+    <svg viewBox="0 0 900 190" role="img" aria-label="Four stages: generate synthetic invoices with exact masks, train TamperNet, calibrate the decision thresholds, then predict a verdict and a heat map for each image.">
+      <defs><marker id="dt1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--accent)"/></marker></defs>
+      <rect class="box" x="10" y="40" width="190" height="110" rx="12"/>
+      <text x="105" y="72" text-anchor="middle" class="b">1. Generate</text>
+      <text x="105" y="94" text-anchor="middle" class="sub">12 invoice templates</text>
+      <text x="105" y="112" text-anchor="middle" class="sub">2 forgeries, exact masks</text>
+      <text x="105" y="130" text-anchor="middle" class="sub">seeded, repeatable</text>
+
+      <rect class="hi" x="240" y="40" width="190" height="110" rx="12"/>
+      <text x="335" y="72" text-anchor="middle" class="b">2. Train</text>
+      <text x="335" y="94" text-anchor="middle" class="sub">TamperNet, 0.7 M params</text>
+      <text x="335" y="112" text-anchor="middle" class="sub">192x192 crops, CPU</text>
+      <text x="335" y="130" text-anchor="middle" class="sub">2,400 steps, ~50 min</text>
+
+      <rect class="wn" x="470" y="40" width="190" height="110" rx="12"/>
+      <text x="565" y="72" text-anchor="middle" class="b">3. Calibrate</text>
+      <text x="565" y="94" text-anchor="middle" class="sub">fuse model + ELA score</text>
+      <text x="565" y="112" text-anchor="middle" class="sub">set the two thresholds</text>
+      <text x="565" y="130" text-anchor="middle" class="sub">from a stated error cost</text>
+
+      <rect class="ok" x="700" y="40" width="190" height="110" rx="12"/>
+      <text x="795" y="72" text-anchor="middle" class="b">4. Predict</text>
+      <text x="795" y="94" text-anchor="middle" class="sub">verdict + confidence</text>
+      <text x="795" y="112" text-anchor="middle" class="sub">heat map per image</text>
+      <text x="795" y="130" text-anchor="middle" class="sub">~0.5 s per page</text>
+
+      <line class="ac" x1="200" y1="95" x2="238" y2="95" marker-end="url(#dt1)"/>
+      <line class="ac" x1="430" y1="95" x2="468" y2="95" marker-end="url(#dt1)"/>
+      <line class="ac" x1="660" y1="95" x2="698" y2="95" marker-end="url(#dt1)"/>
+    </svg>
+    <figcaption>Figure 1. The four stages of the project. Each one is a separate command in the repository.</figcaption>
+  </figure>
+
+  <p>The sections below follow these stages in order, then show the results and the failure cases. The code is public: <a href="https://github.com/kavirajkh/doc-tamper-detection" target="_blank" rel="noopener noreferrer">kavirajkh/doc-tamper-detection</a>.</p>
+</section>
+
+<!-- ============ 1 ============ -->
+<section class="step" id="contract" data-toc="Input and output">
+  <span class="badge"><span class="num">1</span> Step 1</span>
+  <h2>What goes in and what comes out</h2>
+  <p>The tool is a command-line program: point it at a folder of images and it writes two files per image.</p>
+  <div class="code"><div class="label">terminal</div><button class="copy">Copy</button><pre><code>python predict.py --input &lt;folder of images&gt; --output results</code></pre></div>
+  <table>
+    <tr><th>Output file</th><th>Content</th></tr>
+    <tr><td><code>&lt;name&gt;.json</code></td><td>verdict, confidence, tamper_score, the signals behind it, and a short reason</td></tr>
+    <tr><td><code>&lt;name&gt;_heatmap.png</code></td><td>8-bit image, same size as the input, 255 = most likely tampered</td></tr>
+  </table>
+  <p>A scorer (<code>evaluate.py</code>) reads the predictions and the ground truth and reports AUC, false-positive rate, detection recall, inconclusive rate, macro-F1 and pixel-level F1 and IoU. An <code>inconclusive</code> answer counts as wrong for macro-F1, so the model is not rewarded for hiding.</p>
+  <div class="callout note"><span class="i">i</span><div>Because the cost of falsely accusing an authentic document is higher than missing one forgery, the design treats <code>inconclusive</code> as a first-class answer and sets the thresholds from an explicit error budget (Step 5).</div></div>
+</section>
+
+<!-- ============ 2 ============ -->
+<section class="step" id="data" data-toc="Synthetic data">
+  <span class="badge"><span class="num">2</span> Step 2</span>
+  <h2>Generate invoices and forgeries</h2>
+  <p>With no real tampered documents available, the data is synthetic. Invoices are drawn with Pillow from 12 layout templates (font family, header style, table style, colours, two-column variants), and the bounding box of every field is recorded. Each page gets paper grain, shading and one JPEG save, so the original already has a capture history before anyone edits it.</p>
+
+  <figure>
+    <svg viewBox="0 0 900 270" role="img" aria-label="Data generation pipeline: render an invoice from a template, add capture history with one JPEG save, then either leave it authentic or apply one of two forgeries, then degrade every class the same way, producing an image, an exact mask and a label.">
+      <defs><marker id="dt2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--accent)"/></marker></defs>
+      <rect class="box" x="10" y="20" width="190" height="90" rx="12"/>
+      <text x="105" y="52" text-anchor="middle" class="b">Render invoice</text>
+      <text x="105" y="74" text-anchor="middle" class="sub">12 templates</text>
+      <text x="105" y="92" text-anchor="middle" class="sub">record field boxes</text>
+
+      <rect class="box" x="240" y="20" width="190" height="90" rx="12"/>
+      <text x="335" y="52" text-anchor="middle" class="b">Capture history</text>
+      <text x="335" y="74" text-anchor="middle" class="sub">paper grain, shading</text>
+      <text x="335" y="92" text-anchor="middle" class="sub">one JPEG save</text>
+
+      <rect class="wn" x="470" y="20" width="190" height="90" rx="12"/>
+      <text x="565" y="52" text-anchor="middle" class="b">Forge, or not</text>
+      <text x="565" y="74" text-anchor="middle" class="sub">inpaint and rewrite</text>
+      <text x="565" y="92" text-anchor="middle" class="sub">crop and replace | none</text>
+
+      <rect class="box" x="700" y="20" width="190" height="90" rx="12"/>
+      <text x="795" y="52" text-anchor="middle" class="b">Degrade all classes</text>
+      <text x="795" y="74" text-anchor="middle" class="sub">rotate, blur, noise,</text>
+      <text x="795" y="92" text-anchor="middle" class="sub">contrast, JPEG q60-96</text>
+
+      <line class="ac" x1="200" y1="65" x2="238" y2="65" marker-end="url(#dt2)"/>
+      <line class="ac" x1="430" y1="65" x2="468" y2="65" marker-end="url(#dt2)"/>
+      <line class="ac" x1="660" y1="65" x2="698" y2="65" marker-end="url(#dt2)"/>
+      <line class="ac" x1="795" y1="110" x2="795" y2="158" marker-end="url(#dt2)"/>
+
+      <rect class="ok" x="470" y="160" width="420" height="90" rx="12"/>
+      <text x="680" y="192" text-anchor="middle" class="b">Training example</text>
+      <text x="680" y="214" text-anchor="middle" class="sub">image (JPEG) + exact mask (PNG) + label</text>
+      <text x="680" y="232" text-anchor="middle" class="sub">mask is empty for authentic pages</text>
+
+      <text x="10" y="190" class="sub">The mask comes from the same boxes used to edit,</text>
+      <text x="10" y="208" class="sub">so it is exact by construction.</text>
+    </svg>
+    <figcaption>Figure 2. Data generation. Degradation is applied after tampering and identically to every class, so it cannot be used as a shortcut.</figcaption>
+  </figure>
+
+  <h3>The two forgeries</h3>
+  <div class="grid2">
+    <div class="card"><h4>inpaint_and_rewrite</h4><p>Erase a field with OpenCV inpainting (Telea or Navier-Stokes), then draw a changed value (1 to 3 digits altered). 60% of the time the document's own font is used, otherwise another family. Typical trace: the inpainted area has less grain than the paper around it.</p></div>
+    <div class="card"><h4>crop_and_replace</h4><p>Paste the same field type from another rendered document captured at a JPEG quality 10 to 25 points away. Typical trace: the patch carries a different grain and compression history from its surroundings.</p></div>
+  </div>
+
+  <div class="callout tip"><span class="i">i</span><div>Generation is deterministic for a given <code>--seed</code>, and templates are split by purpose: 0 to 5 for training, checkpoint choice and calibration; 6 and 7 held out and never used for any decision; 8 to 11 an unseen-font and layout stress set, with phone-photo and print-and-scan capture.</div></div>
+
+  <div class="code"><div class="label">terminal</div><button class="copy">Copy</button><pre><code>python -m tamperdoc.generate --out data/demo --n 20 --templates 0-5 --seed 1</code></pre></div>
+  <p>Output is <code>images/*.jpg</code>, <code>masks/*.png</code> and <code>labels.csv</code>.</p>
+</section>
+
+<!-- ============ 3 ============ -->
+<section class="step" id="model" data-toc="The model">
+  <span class="badge"><span class="num">3</span> Step 3</span>
+  <h2>TamperNet: three views of the same page</h2>
+  <p>Edits leave traces that a plain colour view hides. TamperNet therefore looks at the page three ways and fuses them. It has 0.70 M parameters, small enough to train on a CPU.</p>
+
+  <figure>
+    <svg viewBox="0 0 900 300" role="img" aria-label="TamperNet architecture: the input image goes to three branches, an RGB encoder, a noise encoder over fixed SRM high-pass filters and an 8x8 block-DCT branch. They are fused with cross-gating at one eighth resolution, then a head outputs a three-class map of background, inpaint and crop, from which the heat map is derived.">
+      <defs><marker id="dt3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--accent)"/></marker></defs>
+      <rect class="box" x="10" y="105" width="110" height="90" rx="12"/>
+      <text x="65" y="145" text-anchor="middle" class="b">Page</text>
+      <text x="65" y="165" text-anchor="middle" class="sub">192x192 crop</text>
+
+      <rect class="hi" x="170" y="20" width="210" height="70" rx="12"/>
+      <text x="275" y="48" text-anchor="middle" class="b">RGB encoder</text>
+      <text x="275" y="68" text-anchor="middle" class="sub">font and layout cues</text>
+
+      <rect class="hi" x="170" y="115" width="210" height="70" rx="12"/>
+      <text x="275" y="143" text-anchor="middle" class="b">Noise encoder (3 SRM filters)</text>
+      <text x="275" y="163" text-anchor="middle" class="sub">missing or foreign grain</text>
+
+      <rect class="hi" x="170" y="210" width="210" height="70" rx="12"/>
+      <text x="275" y="238" text-anchor="middle" class="b">Block-DCT branch (8x8)</text>
+      <text x="275" y="258" text-anchor="middle" class="sub">compression history</text>
+
+      <rect class="wn" x="430" y="90" width="150" height="120" rx="12"/>
+      <text x="505" y="140" text-anchor="middle" class="b">Cross-gated</text>
+      <text x="505" y="160" text-anchor="middle" class="b">fusion</text>
+      <text x="505" y="182" text-anchor="middle" class="sub">at 1/8 resolution</text>
+
+      <rect class="ok" x="630" y="90" width="130" height="120" rx="12"/>
+      <text x="695" y="136" text-anchor="middle" class="b">3-class map</text>
+      <text x="695" y="158" text-anchor="middle" class="sub">background</text>
+      <text x="695" y="174" text-anchor="middle" class="sub">inpaint | crop</text>
+
+      <rect class="ok" x="800" y="105" width="90" height="90" rx="12"/>
+      <text x="845" y="145" text-anchor="middle" class="b">Heat</text>
+      <text x="845" y="165" text-anchor="middle" class="sub">1 - P(bg)</text>
+
+      <line class="ac" x1="120" y1="150" x2="168" y2="60" marker-end="url(#dt3)"/>
+      <line class="ac" x1="120" y1="150" x2="168" y2="150" marker-end="url(#dt3)"/>
+      <line class="ac" x1="120" y1="150" x2="168" y2="240" marker-end="url(#dt3)"/>
+      <line class="ac" x1="380" y1="55" x2="428" y2="130" marker-end="url(#dt3)"/>
+      <line class="ac" x1="380" y1="150" x2="428" y2="150" marker-end="url(#dt3)"/>
+      <line class="ac" x1="380" y1="245" x2="428" y2="170" marker-end="url(#dt3)"/>
+      <line class="ac" x1="580" y1="150" x2="628" y2="150" marker-end="url(#dt3)"/>
+      <line class="ac" x1="760" y1="150" x2="798" y2="150" marker-end="url(#dt3)"/>
+    </svg>
+    <figcaption>Figure 3. TamperNet. The head output is at half resolution and is upsampled to the input size.</figcaption>
+  </figure>
+
+  <ul class="checklist">
+    <li><strong>RGB branch</strong> sees fonts and layout. Useful when a different font was drawn, easy to over-trust.</li>
+    <li><strong>Noise branch</strong> filters the page with three fixed high-pass (SRM) kernels, which exposes grain removed by inpainting or foreign grain pasted in.</li>
+    <li><strong>DCT branch</strong> works on 8x8 block frequencies, which reflect JPEG compression history. Training crops start on multiples of 8 so blocks stay aligned with the JPEG grid.</li>
+  </ul>
+</section>
+
+<!-- ============ 4 ============ -->
+<section class="step" id="training" data-toc="Training and shortcuts">
+  <span class="badge"><span class="num">4</span> Step 4</span>
+  <h2>Training, and the shortcuts it found first</h2>
+  <p>Training ran 2,400 steps at batch size 16 with AdamW and a OneCycle schedule, about 50 minutes on a CPU. The loss is cross-entropy (class weights 1, 2, 2) plus 0.3 x Dice. The crop mix per batch is 35% on an edit, 30% on untouched fields of the type a forger targets, 25% on any ink and 10% random.</p>
+  <div class="code"><div class="label">terminal</div><button class="copy">Copy</button><pre><code>python -m tamperdoc.train --train data/train --select data/calib --steps 2400 --eval_every 400</code></pre></div>
+
+  <h3>Shortcuts found during development</h3>
+  <p>Each of these produced a model that looked fine on its own training distribution while learning the wrong thing. Finding them was most of the real work.</p>
+  <table>
+    <tr><th>#</th><th>What the model learned</th><th>Fix</th></tr>
+    <tr><td>1</td><td>"Any text is tampered" (every edit is on text)</td><td>Hard negatives centred on untouched text</td></tr>
+    <tr><td>2</td><td>"Totals are tampered" (forgers pick totals most)</td><td>Negatives drawn from the same field types with the same weights</td></tr>
+    <tr><td>3</td><td>"Unfamiliar fonts are tampered" (substitute font came from families absent from genuine pages)</td><td>Substitute fonts limited to families seen in genuine pages</td></tr>
+  </table>
+  <div class="callout note"><span class="i">i</span><div>A data bug also inflated early results: when a donor invoice had fewer line items than the target, the generator pasted a vendor banner into a table. Donors now supply the same field type.</div></div>
+</section>
+
+<!-- ============ 5 ============ -->
+<section class="step" id="decision" data-toc="From heat map to verdict">
+  <span class="badge"><span class="num">5</span> Step 5</span>
+  <h2>Turn the heat map into a verdict</h2>
+  <p>Two signals are computed per page: the <strong>model score</strong> (the mean of the 2,000 hottest heat pixels, roughly one edited field) and a background-only <strong>ELA</strong> (error-level analysis) score. A logistic regression on the calibration set fuses them. The shipped coefficients are 1.88 for the model, 0.70 for ELA and a bias of -1.09.</p>
+  <p>The two thresholds come from a stated cost, not from accuracy:</p>
+  <ul class="checklist">
+    <li><code>tampered</code> only above the score where at most 2% of authentic calibration pages would be flagged.</li>
+    <li><code>authentic</code> only below the score that keeps 90% of tampered calibration pages above it.</li>
+    <li><code>inconclusive</code> in between. The tamper type comes from the summed inpaint versus crop probabilities.</li>
+  </ul>
+
+  <figure>
+    <svg viewBox="0 0 900 200" role="img" aria-label="The fused tamper score from 0 to 1 is split by two thresholds, 0.57 and 0.79, into authentic, inconclusive and tampered.">
+      <rect class="ok" x="50" y="60" width="456" height="56" rx="6"/>
+      <rect class="wn" x="506" y="60" width="172" height="56" rx="0"/>
+      <rect class="hi" x="678" y="60" width="172" height="56" rx="6"/>
+      <text x="278" y="94" text-anchor="middle" class="b">authentic</text>
+      <text x="592" y="94" text-anchor="middle" class="b">inconclusive</text>
+      <text x="764" y="94" text-anchor="middle" class="b">tampered</text>
+      <line class="ln" x1="506" y1="116" x2="506" y2="134"/>
+      <line class="ln" x1="678" y1="116" x2="678" y2="134"/>
+      <text x="506" y="152" text-anchor="middle" class="sub">0.57</text>
+      <text x="678" y="152" text-anchor="middle" class="sub">0.79</text>
+      <text x="50" y="152" text-anchor="middle" class="sub">0</text>
+      <text x="850" y="152" text-anchor="middle" class="sub">1</text>
+      <text x="450" y="36" text-anchor="middle" class="sub">fused tamper score (shipped thresholds, rounded)</text>
+      <text x="450" y="186" text-anchor="middle" class="sub">the middle band is wide on purpose: scores there are not trusted</text>
+    </svg>
+    <figcaption>Figure 4. Decision bands on the fused score. The shipped band is [0.5706, 0.786].</figcaption>
+  </figure>
+
+  <div class="callout warn"><span class="i">i</span><div><strong>Calibration is fragile.</strong> Rebuilding the calibration set from the documented seed does not reproduce the shipped one exactly (the page-to-template assignment differs). Calibrating on the rebuilt set gave held-out false-positive rate 0.11 and recall 0.21, instead of 0.04 and 0.06. A 2% target set on six templates does not transfer reliably to a new layout.</div></div>
+</section>
+
+<!-- ============ 6 ============ -->
+<section class="step" id="run" data-toc="Run it yourself">
+  <span class="badge"><span class="num">6</span> Step 6</span>
+  <h2>Run it yourself</h2>
+  <p>Tested on a 10-core M1 Pro laptop with 32 GB RAM and Python 3.12.4, CPU only. Python 3.10 or newer is required. No GPU is needed.</p>
+  <div class="code"><div class="label">terminal: install</div><button class="copy">Copy</button><pre><code>git clone https://github.com/kavirajkh/doc-tamper-detection
+cd doc-tamper-detection
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m tamperdoc.model        # prints 0.702291 M params</code></pre></div>
+  <div class="code"><div class="label">terminal: generate, predict, score</div><button class="copy">Copy</button><pre><code>python -m tamperdoc.generate --out data/demo --n 20 --templates 0-5 --seed 1
+python predict.py --input data/demo/images --output results_demo
+python evaluate.py --pred results_demo --gt data/demo</code></pre></div>
+  <p>Twenty images is too few for real metrics, so treat this as a plumbing check. To reproduce the numbers in the next section, the repository documents the exact held-out and stress-set commands, plus a 14-step validation guide.</p>
+  <details><summary>Rebuild everything from scratch</summary>
+    <p>About 75 minutes on a 2-core CPU, almost all of it training. CPU training is not bit-for-bit deterministic, so results land close to, not exactly on, the shipped weights.</p>
+    <div class="code"><div class="label">terminal</div><button class="copy">Copy</button><pre><code>python -m tamperdoc.generate --out data/train --n 1800 --templates 0-5 --seed 1 --save_fields
+python -m tamperdoc.generate --out data/calib --n 300  --templates 0-5 --seed 3
+python -m tamperdoc.generate --out data/val   --n 300  --templates 6-7 --seed 2
+python -m tamperdoc.train --train data/train --select data/calib --steps 2400 --eval_every 400
+python -m tamperdoc.calibrate --data data/calib
+python predict.py --input data/val/images --output results_val
+python evaluate.py --pred results_val --gt data/val</code></pre></div>
+  </details>
+</section>
+
+<!-- ============ 7 ============ -->
+<section class="step" id="results" data-toc="Results">
+  <span class="badge"><span class="num">7</span> Results</span>
+  <h2>How well does it work?</h2>
+  <p>All numbers come from the scorer run on the shipped weights and calibration. Held-out templates 6 and 7 are 300 documents (seed 2). The unseen set is 180 documents from templates 8 to 11 (seed 5) with phone-photo and print-and-scan capture. Thresholds were set on templates 0 to 5 only.</p>
+  <table>
+    <tr><th>Metric</th><th>Held-out templates 6-7</th><th>Unseen templates 8-11</th></tr>
+    <tr><td>Image-level AUC</td><td>0.615</td><td>0.459</td></tr>
+    <tr><td>False-positive rate on authentic</td><td>0.040</td><td>0.000</td></tr>
+    <tr><td>Detection recall (called tampered)</td><td>0.060</td><td>0.017</td></tr>
+    <tr><td>Inconclusive rate</td><td>0.813</td><td>0.700</td></tr>
+    <tr><td>Macro-F1 (inconclusive counts as wrong)</td><td>0.155</td><td>0.076</td></tr>
+    <tr><td>Pixel-F1 / IoU on tampered pages</td><td>0.278 / 0.201</td><td>0.090 / 0.059</td></tr>
+  </table>
+
+  <figure>
+    <svg viewBox="0 0 900 200" role="img" aria-label="Bar chart of image-level AUC: 0.615 on held-out templates and 0.459 on unseen templates, with a dotted line at 0.5 for chance.">
+      <text x="450" y="22" text-anchor="middle" class="sub">Image-level AUC (higher is better, 0.5 is chance)</text>
+      <text x="190" y="72" text-anchor="end">Held-out templates 6-7</text>
+      <rect class="hi" x="200" y="50" width="369" height="32" rx="4"/>
+      <text x="577" y="72" class="b">0.615</text>
+      <text x="190" y="130" text-anchor="end">Unseen templates 8-11</text>
+      <rect class="wn" x="200" y="108" width="275" height="32" rx="4"/>
+      <text x="483" y="130" class="b">0.459</text>
+      <line class="ln dash" x1="500" y1="36" x2="500" y2="156"/>
+      <text x="500" y="174" text-anchor="middle" class="sub">chance 0.5</text>
+      <line class="ln" x1="200" y1="156" x2="800" y2="156"/>
+      <text x="200" y="174" text-anchor="middle" class="sub">0</text>
+      <text x="800" y="174" text-anchor="middle" class="sub">1</text>
+    </svg>
+    <figcaption>Figure 5. AUC on the two evaluation sets.</figcaption>
+  </figure>
+
+  <h3>What the numbers say</h3>
+  <ul class="checklist">
+    <li>On held-out templates the model is only slightly better than chance, and 81% of pages are <code>inconclusive</code> by design.</li>
+    <li>Zero false positives on the unseen set comes from the detector rarely firing (recall 0.017), not from it separating the classes.</li>
+    <li>By capture condition on unseen templates, AUC is 0.56 for digital, <strong>0.34 for phone photos and 0.42 for print-and-scan</strong>. Below chance means the score is not just uninformative there, it is misleading.</li>
+    <li>Per held-out template: template 6 has AUC 0.554 and false-positive rate 0.073, template 7 has AUC 0.762 and 0.000. With about 50 authentic pages per template these are noisy.</li>
+    <li>ELA adds little once the page has been recompressed at the end, since it measures the final JPEG rather than the edit. Its small positive weight has not been shown to help on held-out data.</li>
+  </ul>
+
+  <figure>
+    <img src="/research/doc-tamper-detection/auc_by_jpeg.png" alt="Line chart of image-level AUC by final JPEG quality band. The held-out set rises from about 0.59 to about 0.72 as quality increases. The unseen set falls from about 0.54 to about 0.40, below the dotted chance line." loading="lazy" style="width:100%;height:auto;display:block;border-radius:8px;background:#fff" />
+    <figcaption>Figure 6. AUC by final JPEG quality band for both sets (chart generated by the repository's figure script). On unseen templates, higher-quality pages are scored worse than chance.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 8 ============ -->
+<section class="step" id="examples" data-toc="Result images">
+  <span class="badge"><span class="num">8</span> Results</span>
+  <h2>What the heat maps look like</h2>
+  <p>Each row shows the document, the heat map overlaid in red, and the ground-truth mask (white is the edited region). The documents are synthetic.</p>
+
+  <h3>Where it works: localisation</h3>
+  <figure>
+    <img src="/research/doc-tamper-detection/correct.png" alt="Three synthetic invoices with inpainted amounts. In each row the heat map overlay glows red on the edited total, matching the white box in the ground-truth column." loading="lazy" style="width:100%;height:auto;display:block;border-radius:8px;background:#fff" />
+    <figcaption>Figure 7. Three inpainted amounts where the heat sits on the edit (pixel-F1 0.89 to 0.93). The verdict for all three is still <code>inconclusive</code> (scores 0.55 to 0.81), so these are localisation successes, not confident detections.</figcaption>
+  </figure>
+
+  <h3>Where it fails</h3>
+  <figure>
+    <img src="/research/doc-tamper-detection/failures.png" alt="Three failure cases. Row 1: an edited vendor name on a dark banner with no heat at all. Row 2: a pasted date where the heat spreads over vendor, amounts and dates but not the pasted region. Row 3: an authentic page with heat on totals and dates, flagged as tampered." loading="lazy" style="width:100%;height:auto;display:block;border-radius:8px;background:#fff" />
+    <figcaption>Figure 8. Three failures, discussed below.</figcaption>
+  </figure>
+
+  <table>
+    <tr><th>Case</th><th>What happened</th><th>Likely cause</th></tr>
+    <tr><td>Inpainted vendor name on a dark banner (JPEG 63, blur, noise)</td><td>No heat at all, verdict <code>authentic</code> (0.46)</td><td>Blur plus recompression remove the grain difference the noise branch relies on, and this field type was rare in training</td></tr>
+    <tr><td>Pasted date (JPEG 94)</td><td><code>inconclusive</code>, pixel-F1 0.00. Heat covers vendor, amounts and dates but not the pasted region</td><td>The "edits are usually on money and dates" prior, not a forensic trace</td></tr>
+    <tr><td>Authentic page</td><td>Flagged <code>crop_and_replace</code> (0.79), heat on total, dates and amounts</td><td>The same field-type prior. This is the costly error a forensic tool must avoid</td></tr>
+  </table>
+</section>
+
+<!-- ============ 9 ============ -->
+<section class="step" id="limits" data-toc="Limits">
+  <span class="badge"><span class="num">9</span> Limits</span>
+  <h2>What this does not prove</h2>
+  <ul class="checklist">
+    <li><strong>Synthetic data only.</strong> No real tampered documents were used. Good scores here would not have shown that it works on real forgeries, and the poor scores say nothing about real documents either.</li>
+    <li><strong>Small model, short training.</strong> 0.7 M parameters for about 50 minutes on a CPU, and the loss was still falling.</li>
+    <li><strong>Which checkpoint was kept is not recorded.</strong> The training log stores only the loss.</li>
+    <li><strong>Calibration depends on its data.</strong> See the warning in Step 5.</li>
+    <li><strong>Earlier numbers were discarded.</strong> Two earlier reported results (AUC 0.533 and 0.647) did not match the weights now in the repository, because the weights and calibration were modified after the log was written, so everything here was re-measured.</li>
+  </ul>
+</section>
+
+<!-- ============ 10 ============ -->
+<section class="step" id="next" data-toc="Next steps">
+  <span class="badge"><span class="num">10</span> Conclusion</span>
+  <h2>What I would do with two more weeks</h2>
+  <ol>
+    <li>Train on a GPU with a larger backbone and 50 to 100 times more crops.</li>
+    <li>Try published forensic models zero-shot (TruFor, CAT-Net v2, IML-ViT, MVSS-Net) and keep the best per tamper type.</li>
+    <li>Break the position prior with paired data: every forgery gets its identical untampered twin, so the only difference is the edit.</li>
+    <li>Add more fonts and capture conditions (perspective, uneven light, print-and-scan).</li>
+    <li>Add content checks independent of pixels: quantity x price = amount, amounts sum to the subtotal, plausible dates.</li>
+    <li>Obtain even 50 real tampered documents for testing only.</li>
+    <li>Recalibrate on several held-out layouts so the false-positive target holds on new data.</li>
+  </ol>
+  <div class="callout tip"><span class="i">i</span><div><strong>Takeaway.</strong> The most transferable lessons were not about the network: build the data so shortcuts cannot work (hard negatives, same field types, same fonts), report results on layouts the model has never seen, and let the system answer <code>inconclusive</code>.</div></div>
+</section>
+
+<!-- ============ 11 ============ -->
+<section class="step" id="refs" data-toc="Code and licences">
+  <span class="badge"><span class="num">11</span> Reference</span>
+  <h2>Code, licences and independence</h2>
+  <p>Code, weights, the full report and a step-by-step validation guide are in <a href="https://github.com/kavirajkh/doc-tamper-detection" target="_blank" rel="noopener noreferrer">github.com/kavirajkh/doc-tamper-detection</a>.</p>
+  <p>No pretrained models and no external datasets. Libraries: numpy (BSD-3), Pillow (HPND), opencv-python-headless (Apache-2.0), scikit-learn (BSD-3), PyTorch (BSD-3). Fonts in the renderer: DejaVu, Liberation (SIL OFL 1.1) and GNU FreeFont (GPLv3 with font exception); licence texts are in the repository.</p>
+  <p class="sub">Third-party product and library names belong to their owners. This write-up is an independent personal project and is not affiliated with or endorsed by any of them.</p>
+</section>
