@@ -565,7 +565,7 @@ export const syntaxQuiz: Quiz = {
   description:
     'Type the Java line from memory: arrays, strings, collections, comparators, conversions and common utilities.',
   source: {
-    label: 'DS & Algorithms Cheat Sheet: Java Syntax',
+    label: 'DS & Algorithms Study Book: Java Syntax',
     href: '/resources/ds-algorithms-cheat-sheet.html#syntax',
   },
   /** Ordered by importance: random rounds of N take the first N. */

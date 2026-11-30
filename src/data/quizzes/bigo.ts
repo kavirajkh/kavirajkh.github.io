@@ -725,7 +725,7 @@ export const bigoQuiz: Quiz = {
   description:
     'Multiple choice: read constraints, know the cost of Java collection operations, analyze loops and recursion, and recall the complexity of classic algorithms.',
   source: {
-    label: 'DS & Algorithms Cheat Sheet',
+    label: 'DS & Algorithms Study Book',
     href: '/resources/ds-algorithms-cheat-sheet.html',
   },
   /** Ordered by importance: random rounds of N take the first N. */
