@@ -1061,7 +1061,7 @@ export const criticalQuiz: Quiz = {
     'The one line or check that makes a solution correct, and the variation each classic problem needs: copying the path in backtracking, merge sort twists, BFS visited timing, DP loop direction and more.',
   source: {
     label: 'Recognise the Pattern (study book)',
-    href: '/resources/ds-algorithms-cheat-sheet.html#start',
+    href: '/resources/ds-algorithms-study-book.html#start',
   },
   /** Ordered by importance: random rounds of N take the first N. */
   questions: rankQuestions(authored, criticalPriority),

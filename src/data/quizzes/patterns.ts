@@ -1580,7 +1580,7 @@ export const patternsQuiz: Quiz = {
     'Given a classic interview problem from Blind 75 and NeetCode 150, name the pattern that solves it, learn the catch, and pick up the clue that gives it away.',
   source: {
     label: 'Recognise the Pattern (study book)',
-    href: '/resources/ds-algorithms-cheat-sheet.html#start',
+    href: '/resources/ds-algorithms-study-book.html#start',
   },
   /** Ordered by importance: random rounds of N take the first N. */
   questions: rankQuestions(authored, patternsPriority),

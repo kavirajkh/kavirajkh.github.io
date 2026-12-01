@@ -1044,7 +1044,7 @@ export const conversionsQuiz: Quiz = {
     'Convert between the structures you need in coding challenges: int[] and Integer[], arrays and lists, lists and sets, strings and chars, numbers and text. Each answer covers the older and modern way, mutability and a memory tip.',
   source: {
     label: 'Conversions table (study book)',
-    href: '/resources/ds-algorithms-cheat-sheet.html#syntax--conversions-input-to-the-structure-you-need',
+    href: '/resources/ds-algorithms-study-book.html#syntax--conversions-input-to-the-structure-you-need',
   },
   /** Ordered by importance: random rounds of N take the first N. */
   questions: rankQuestions(authored, conversionsPriority),
