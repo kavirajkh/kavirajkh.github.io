@@ -1,3 +1,4 @@
+import type { InterviewGuide } from '../data/quizzes/types';
 import { checkAnswer } from '../lib/quiz-normalize';
 
 type Question = {
@@ -10,6 +11,7 @@ type Question = {
   explain?: string;
   remember?: string;
   note?: string;
+  interview?: InterviewGuide;
 };
 
 type Progress = Record<string, { right: number; wrong: number; last: number; missed: boolean }>;
@@ -274,9 +276,39 @@ function init() {
     resultEl.append(h, richBlock(text));
   }
 
+  function addInterview(guide: InterviewGuide) {
+    const box = document.createElement('details');
+    box.className = 'quiz-interview';
+    const summary = document.createElement('summary');
+    summary.textContent = 'Practice the interview answer';
+    const heading = (text: string) => {
+      const h = document.createElement('p');
+      h.className = 'quiz-result__label';
+      h.textContent = text;
+      return h;
+    };
+    box.append(
+      summary,
+      heading('1. How to answer out loud'),
+      richBlock(guide.say),
+      heading('2. Interviewer intent and the L5/L6 bar'),
+      richBlock(
+        [
+          `Core competency: ${guide.signal}`,
+          `- ❌ Average candidate: ${guide.average}`,
+          `- ⚠️ Good candidate: ${guide.good}`,
+          `- ✅ Strong candidate (L5): ${guide.l5}`,
+          `- ⭐ Staff candidate (L6): ${guide.l6}`,
+        ].join('\n'),
+      ),
+    );
+    resultEl.appendChild(box);
+  }
+
   function addNote(q: Question) {
     if (q.explain) addSection('How it works', q.explain);
     if (q.remember) addSection('How to remember it', q.remember);
+    if (q.interview) addInterview(q.interview);
     if (!q.note) return;
     const n = document.createElement('p');
     n.className = 'quiz-result__note';
@@ -408,7 +440,9 @@ function init() {
   document.addEventListener('keydown', (e) => {
     if (playScreen.hidden || choicesEl.hidden || e.metaKey || e.ctrlKey || e.altKey) return;
     if (resolved) {
-      if (e.key === 'Enter' && e.target !== nextBtn) onNext();
+      // Enter on the interview disclosure should open it, not skip to the next question
+      const onSummary = e.target instanceof HTMLElement && e.target.tagName === 'SUMMARY';
+      if (e.key === 'Enter' && e.target !== nextBtn && !onSummary) onNext();
       return;
     }
     const n = Number(e.key);

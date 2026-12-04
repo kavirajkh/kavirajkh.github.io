@@ -1,5 +1,6 @@
 import type { Quiz, QuizQuestion } from './types';
-import { mc, q, r, rankQuestions } from './helpers';
+import { mc, q, r, rankQuestions, withInterview } from './helpers';
+import { criticalInterview } from './critical-interview';
 import { criticalPriority } from './critical-priority';
 
 /** Multiple choice: spot the critical check, the bug, or the right variation. */
@@ -1064,5 +1065,5 @@ export const criticalQuiz: Quiz = {
     href: '/resources/ds-algorithms-study-book.html#start',
   },
   /** Ordered by importance: random rounds of N take the first N. */
-  questions: rankQuestions(authored, criticalPriority),
+  questions: withInterview(rankQuestions(authored, criticalPriority), criticalInterview),
 };

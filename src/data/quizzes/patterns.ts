@@ -1,6 +1,7 @@
 import type { Quiz, QuizQuestion } from './types';
 import { mc, rankQuestions } from './helpers';
 import { patternsPriority } from './patterns-priority';
+import { patternsInterview } from './patterns-interview';
 
 // Pattern names, shared so every question uses the same wording.
 const HASH = 'HashMap or HashSet';
@@ -56,6 +57,7 @@ function p([id, section, title, cue, correct, wrong, explain, remember]: Row): Q
   return mc(id, section, `${title}: ${cue} Which pattern fits best?`, correct, wrong, {
     explain,
     remember,
+    interview: patternsInterview[id],
   });
 }
 

@@ -1,5 +1,6 @@
 import type { Quiz, QuizQuestion } from './types';
-import { mc, q, r } from './helpers';
+import { mc, q, r, withInterview } from './helpers';
+import { springInterview } from './spring-interview';
 
 /**
  * Every answer explains the same way: what it does, since which version, the common trap,
@@ -910,5 +911,5 @@ export const springQuiz: Quiz = {
     href: '/resources/spring-springboot-study-book.html',
   },
   /** Authored most-important first: random rounds of N take the first N. */
-  questions: authored,
+  questions: withInterview(authored, springInterview),
 };

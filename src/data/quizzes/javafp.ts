@@ -1,5 +1,6 @@
 import type { Quiz, QuizQuestion } from './types';
-import { mc, q, r, rankQuestions } from './helpers';
+import { mc, q, r, rankQuestions, withInterview } from './helpers';
+import { javafpInterview } from './javafp-interview';
 import { javafpPriority } from './javafp-priority';
 
 const emps = 'emps is a List<Employee>; Employee is a record (name, dept, age, salary, skills).';
@@ -1290,5 +1291,5 @@ export const javafpQuiz: Quiz = {
     href: '/resources/java-functional-programming-study-book.html',
   },
   /** Ordered by importance: random rounds of N take the first N. */
-  questions: rankQuestions(authored, javafpPriority),
+  questions: withInterview(rankQuestions(authored, javafpPriority), javafpInterview),
 };

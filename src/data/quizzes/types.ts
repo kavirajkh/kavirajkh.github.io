@@ -1,3 +1,14 @@
+export type InterviewGuide = {
+  /** What to say out loud, one paragraph per line. */
+  say: string;
+  /** The primary signal the interviewer is measuring. */
+  signal: string;
+  average: string;
+  good: string;
+  l5: string;
+  l6: string;
+};
+
 export type QuizQuestion = {
   id: string;
   section: string;
@@ -16,6 +27,8 @@ export type QuizQuestion = {
   explain?: string;
   /** A memory hook, in the same format as explain. */
   remember?: string;
+  /** Optional interview practice material shown after answering. */
+  interview?: InterviewGuide;
   /** Optional gotcha shown after answering. */
   note?: string;
 };

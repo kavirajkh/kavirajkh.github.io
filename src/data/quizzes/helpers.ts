@@ -1,8 +1,8 @@
-import type { QuizQuestion } from './types';
+import type { InterviewGuide, QuizQuestion } from './types';
 
 export const r = String.raw;
 
-type Extra = Partial<Pick<QuizQuestion, 'context' | 'note' | 'explain' | 'remember'>>;
+type Extra = Partial<Pick<QuizQuestion, 'context' | 'note' | 'explain' | 'remember' | 'interview'>>;
 
 export function q(
   id: string,
@@ -36,4 +36,17 @@ export function rankQuestions(authored: QuizQuestion[], priority: string[]): Qui
   });
   const listed = new Set(priority);
   return [...ranked, ...authored.filter((item) => !listed.has(item.id))];
+}
+
+/** Attaches interview guides by question id; a guide for an unknown id fails the build. */
+export function withInterview(
+  questions: QuizQuestion[],
+  guides: Record<string, InterviewGuide>,
+): QuizQuestion[] {
+  const known = new Set(questions.map((item) => item.id));
+  const unknown = Object.keys(guides).find((id) => !known.has(id));
+  if (unknown) throw new Error(`Unknown id in interview guides: ${unknown}`);
+  return questions.map((item) =>
+    guides[item.id] ? { ...item, interview: guides[item.id] } : item,
+  );
 }
