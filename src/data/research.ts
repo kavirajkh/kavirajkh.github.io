@@ -25,7 +25,7 @@ export type ResearchDoc = {
 export const researchDocs: ResearchDoc[] = [
   {
     slug: 'document-tamper-detection',
-    title: 'Document Tamper Detection: A From-Scratch Pipeline, Honestly Evaluated',
+    title: 'Document Tamper Detection',
     summary:
       'A proof of concept that classifies an invoice image as authentic, inpainted, pasted or inconclusive and draws a heat map of the edit, built end to end on synthetic data with a 0.7 M-parameter model.',
     lead: 'How the data generator, the three-branch TamperNet and the calibrated decision bands fit together, with result images, failure cases and the numbers: AUC 0.61 on held-out layouts and chance level on unseen ones.',
